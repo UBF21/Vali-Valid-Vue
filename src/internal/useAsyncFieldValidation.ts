@@ -63,6 +63,11 @@ export function useAsyncFieldValidation<S extends Shape>({ fc, parseOptions, deb
         debounceTimers.forEach((t) => clearTimeout(t));
         debounceTimers.clear();
         asyncInFlight.clear();
+        // Both maps are now empty — nothing is in flight anymore, so isValidating must settle
+        // immediately. checkIsValidating() alone wouldn't help here: it only flips the flag when
+        // called from a settling callback, but cancelAll() is invoked directly by reset(), with
+        // no callback left to run and perform that check.
+        isValidating.value = false;
     }
 
     function bumpEpoch(): number {
