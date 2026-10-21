@@ -58,6 +58,25 @@ describe('useValidationOrchestrator', () => {
         expect(epoch).toBe(o.getEpoch());
     });
 
+    it('validateAll() snapshots the form before the async call — a mid-flight mutation does not leak into the result', async () => {
+        // The engine validates async fields sequentially with its own await per field, reading
+        // whatever object it was handed each time. Passing the live form by reference would let a
+        // mutation mid-flight affect fields not yet read — this schema's single async field is
+        // enough to prove validateAll() hands the engine a snapshot, not the live object.
+        let form = { email: 'taken@test.com' };
+        const o = useValidationOrchestrator({
+            schema: asyncEmailSchema(['taken@test.com'], 20), getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
+            onFieldError: () => {},
+        });
+        const pending = o.validateAll();
+        // Mutate the live form while validateAll() is still awaiting the engine.
+        form = { email: 'clean@test.com' };
+        const { errors } = await pending;
+        // Result must reflect the pre-mutation snapshot ('taken@test.com' -> error), not the
+        // post-mutation live value ('clean@test.com' -> no error).
+        expect(errors.email).toEqual(['Email already taken']);
+    });
+
     it('triggerField(field) on a sync schema returns the field error directly', async () => {
         const form = { email: 'bad', name: 'abc' };
         const o = useValidationOrchestrator({

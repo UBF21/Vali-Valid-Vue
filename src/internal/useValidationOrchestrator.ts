@@ -1,7 +1,7 @@
 import { FormController } from 'vali-valid/form';
 import type { ObjectSchema, ParseOptions, SafeParseResult } from 'vali-valid';
 import type { FormErrors, Shape } from './types';
-import { decrementInFlight, incrementInFlight, toFullErrors, withTimeout } from './helpers';
+import { decrementInFlight, deepClone, incrementInFlight, toFullErrors, withTimeout } from './helpers';
 import { useAsyncFieldValidation } from './useAsyncFieldValidation';
 
 interface UseValidationOrchestratorDeps<S extends Shape, T> {
@@ -72,7 +72,12 @@ async function validateAll<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, field
     const epoch = asyncValidation.bumpEpoch();
     asyncValidation.isValidating.value = true;
     try {
-        const result: SafeParseResult<unknown> = await ctx.fc.validateAllAsync(ctx.getForm() as Record<string, unknown>, ctx.parseOptions);
+        // Snapshot BEFORE the await — the engine validates async fields sequentially, each with
+        // its own await against the SAME object, so a live reference would mix pre-edit and
+        // post-edit values if the form mutates mid-flight (handleSubmit's onSubmit snapshot
+        // solves the identical problem via getValues(ctx); this is the same fix for validateAll).
+        const snapshot = deepClone(ctx.getForm()) as Record<string, unknown>;
+        const result: SafeParseResult<unknown> = await ctx.fc.validateAllAsync(snapshot, ctx.parseOptions);
         return { errors: toFullErrors<T>(ctx.fc, fieldNames, result), epoch };
     } finally {
         if (asyncValidation.getEpoch() === epoch) asyncValidation.isValidating.value = false;
