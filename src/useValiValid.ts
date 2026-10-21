@@ -181,7 +181,9 @@ export function useValiValid<S extends Shape>(
     const isValid = computed<boolean>(() => computeIsValid(ctx.errors));
 
     onMounted(() => {
-        if (options.validateOnMount) validate(ctx);
+        if (options.validateOnMount) {
+            void validate(ctx).catch((e) => { console.error('[vali-valid-vue] validateOnMount failed:', e); });
+        }
     });
     onUnmounted(() => {
         ctx.orchestrator.destroy();

@@ -269,6 +269,31 @@ describe('useValiValid', () => {
         expect(result.errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
     });
 
+    it('validateOnMount does not produce an unhandled promise rejection when an async rule throws', async () => {
+        // A custom async .refine() rule that rejects (e.g. a failed network call) must not leave
+        // the floating `validate(ctx)` call in onMounted() as an unhandled rejection — it has to
+        // be caught, even though the composable has no way to surface it to the caller. Vitest
+        // fails the run on an unhandled rejection by default, so simply mounting and waiting
+        // without throwing is the regression check; the console.error spy confirms the `.catch`
+        // actually ran rather than the rejection vanishing some other way.
+        const unhandled: unknown[] = [];
+        const onUnhandledRejection = (e: unknown) => { unhandled.push(e); };
+        globalThis.addEventListener?.('unhandledrejection', onUnhandledRejection as EventListener);
+        const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const throwingSchema = vv.object({
+                email: vv.string().refine(async () => { throw new Error('network down'); }, 'unreachable'),
+            });
+            withSetup(() => useValiValid({ schema: throwingSchema, initial: { email: 'x' }, validateOnMount: true }));
+            await new Promise((r) => setTimeout(r, 20));
+            expect(unhandled).toEqual([]);
+            expect(consoleErrorSpy).toHaveBeenCalled();
+        } finally {
+            globalThis.removeEventListener?.('unhandledrejection', onUnhandledRejection as EventListener);
+            consoleErrorSpy.mockRestore();
+        }
+    });
+
     it('unmount invalidates in-flight async work and resets isValidating', async () => {
         const { result, unmount } = withSetup(() => useValiValid({
             schema: asyncEmailSchema(['taken@test.com'], 30), initial: { email: '' }, debounceMs: 0,
