@@ -1,0 +1,58 @@
+import type { ObjectSchema, ParseOptions, Schema } from 'vali-valid';
+import type { ComputedRef, Ref, ShallowRef } from 'vue';
+
+/** Local structural mirror of vali-valid's internal `Shape` type (not re-exported from the main
+ * entry or `vali-valid/form`) — TS structural typing means this satisfies `FormController<S>`'s
+ * real constraint without needing the actual type exported. */
+export type Shape = Record<string, Schema<unknown, any>>;
+
+/** Per-field error state: `undefined` = untouched/never validated, `null` = valid, `string[]` =
+ * one or more error messages. */
+export type FormErrors<T> = { [K in keyof T]?: string[] | null };
+
+export interface UseValiValidOptions<S extends Shape> {
+    /** The form's schema — built with `vv.object({...})`. */
+    schema: ObjectSchema<S>;
+    /** Initial form values (raw — stored and compared as-is, no automatic sanitization/coercion). */
+    initial: ObjectSchema<S>['_output'];
+    /** Validate each field when it loses focus. Default: false */
+    validateOnBlur?: boolean;
+    /** Only validate after the first submit attempt. Default: false */
+    validateOnSubmit?: boolean;
+    /** Debounce delay (ms) before running async validators on change. Default: 0 */
+    debounceMs?: number;
+    /** 'all' returns all errors per field; 'firstError' stops at the first. Default: 'all' */
+    criteriaMode?: ParseOptions['criteriaMode'];
+    /** Per-instance locale override (e.g. 'en', 'es', 'pt', 'fr', 'de'). Does not mutate the global locale. */
+    locale?: string;
+    /** Run full validation when the component mounts. Default: false */
+    validateOnMount?: boolean;
+    /** Timeout (ms) for async validators. Validators that exceed this are rejected. Default: 10000 */
+    asyncTimeout?: number;
+}
+
+/**
+ * Return value of `useValiValid`. `form`/`errors` are `reactive()` proxies (mutate their
+ * properties directly, do not reassign); everything else is a Vue ref/computed.
+ */
+export interface UseValiValidReturn<T extends Record<string, any>> {
+    form: T;
+    errors: FormErrors<T>;
+    isValid: ComputedRef<boolean>;
+    isValidating: Ref<boolean>;
+    isSubmitted: Ref<boolean>;
+    isSubmitting: Ref<boolean>;
+    submitCount: Ref<number>;
+    touchedFields: ShallowRef<Set<keyof T>>;
+    dirtyFields: ShallowRef<Set<keyof T>>;
+    handleChange<K extends keyof T>(field: K, value: T[K]): void;
+    handleBlur(field: keyof T): void;
+    validate(): Promise<FormErrors<T>>;
+    reset(newInitial?: Partial<T>): void;
+    handleSubmit(onSubmit: (form: T) => void | Promise<void>): (e?: Event) => Promise<void>;
+    setServerErrors(serverErrors: Partial<FormErrors<T>>): void;
+    setValues(values: Partial<T>): void;
+    trigger(field?: keyof T): Promise<FormErrors<T>>;
+    clearErrors(field?: keyof T): void;
+    getValues(): T;
+}
