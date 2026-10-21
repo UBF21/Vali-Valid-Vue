@@ -65,6 +65,25 @@ describe('useValiValid', () => {
         expect(result.errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
     });
 
+    it('handleChange skips validation when validateOnSubmit is set and the form has not been submitted yet', () => {
+        const { result } = withSetup(() => useValiValid({
+            schema: loginSchema, initial: { email: '', name: '' }, validateOnSubmit: true,
+        }));
+        result.handleChange('email', 'bad');
+        expect(result.errors.email).toBeUndefined();
+    });
+
+    it('handleBlur validates when validateOnSubmit is set and the form was already submitted', async () => {
+        const { result } = withSetup(() => useValiValid({
+            schema: loginSchema, initial: { email: '', name: '' }, validateOnSubmit: true,
+        }));
+        await result.handleSubmit(() => {})(); // invalid form, but isSubmitted flips true regardless
+        expect(result.isSubmitted.value).toBe(true);
+        result.clearErrors();
+        result.handleBlur('email');
+        expect(result.errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
+    });
+
     it('.when()-dependent watcher fields re-validate when the watched field changes', () => {
         const { result } = withSetup(() => useValiValid({
             schema: crossFieldSchema, initial: { country: '', state: '' },
@@ -128,6 +147,31 @@ describe('useValiValid', () => {
         expect(result.form).toEqual({ email: 'a@a.com', name: 'xyz' });
     });
 
+    it('reset() removes a field that was patched onto the form but is absent from the restored initial', () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: 'a@a.com', name: 'abc' } }));
+        (result.form as Record<string, unknown>).extra = 'temp';
+        expect('extra' in result.form).toBe(true);
+        result.reset();
+        expect('extra' in result.form).toBe(false);
+    });
+
+    it('handleSubmit calls preventDefault on the given event before validating', async () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: 'a@a.com', name: 'abc' } }));
+        const preventDefault = vi.fn();
+        await result.handleSubmit(() => {})({ preventDefault } as unknown as Event);
+        expect(preventDefault).toHaveBeenCalledTimes(1);
+    });
+
+    it('handleSubmit ignores a second concurrent submit while the first is still in flight', async () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: 'a@a.com', name: 'abc' } }));
+        const onSubmit = vi.fn(async () => { await new Promise((r) => setTimeout(r, 20)); });
+        const first = result.handleSubmit(onSubmit)();
+        const second = result.handleSubmit(onSubmit)(); // beginSubmit() returns false — guarded, not queued
+        await Promise.all([first, second]);
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+        expect(result.submitCount.value).toBe(1);
+    });
+
     it('handleSubmit validates first and only calls onSubmit when valid, with the pre-validate snapshot', async () => {
         const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: 'a@a.com', name: 'abc' } }));
         const onSubmit = vi.fn();
@@ -157,6 +201,29 @@ describe('useValiValid', () => {
         expect(result.isValid.value).toBe(true);
     });
 
+    it('setValues skips validation when validateOnBlur is set', () => {
+        const { result } = withSetup(() => useValiValid({
+            schema: loginSchema, initial: { email: '', name: '' }, validateOnBlur: true,
+        }));
+        result.setValues({ email: 'bad' });
+        expect(result.errors.email).toBeUndefined();
+    });
+
+    it('setValues skips validation when validateOnSubmit is set and the form has not been submitted yet', () => {
+        const { result } = withSetup(() => useValiValid({
+            schema: loginSchema, initial: { email: '', name: '' }, validateOnSubmit: true,
+        }));
+        result.setValues({ email: 'bad' });
+        expect(result.errors.email).toBeUndefined();
+    });
+
+    it('trigger() with no field argument runs full-form validation', async () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: '', name: '' } }));
+        const errors = await result.trigger();
+        expect(errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
+        expect(result.errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
+    });
+
     it('trigger(field) validates one field and leaves it untouched on rejection', async () => {
         const schema = vv.object({ email: vv.string().refine(async () => { throw new Error('db down'); }, 'unreachable') });
         const { result } = withSetup(() => useValiValid({ schema, initial: { email: 'x' } }));
@@ -164,11 +231,27 @@ describe('useValiValid', () => {
         expect(errors.email).toBeUndefined();
     });
 
+    it('trigger(field) commits a resolved (non-rejected) error onto errors', async () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: 'bad', name: 'abc' } }));
+        const errors = await result.trigger('email');
+        expect(errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
+        expect(result.errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
+    });
+
     it('clearErrors() clears every field', () => {
         const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: 'bad', name: 'abc' } }));
         result.handleChange('email', 'bad');
         result.clearErrors();
         expect(result.errors).toEqual({});
+    });
+
+    it('clearErrors(field) clears only that field, leaving others intact', () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: 'bad', name: 'ab' } }));
+        result.handleChange('email', 'bad');
+        result.handleChange('name', 'ab');
+        result.clearErrors('email');
+        expect(result.errors.email).toBeNull();
+        expect(result.errors.name).toEqual(expect.arrayContaining([expect.any(String)]));
     });
 
     it('getValues() returns a deep clone of the current form', () => {

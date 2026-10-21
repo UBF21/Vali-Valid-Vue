@@ -115,6 +115,33 @@ describe('useValidationOrchestrator', () => {
         expect(o.isValidating.value).toBe(false);
     });
 
+    it('triggerField on a field with its OWN sync rule (no async) still resolves correctly even though the schema is async-tainted elsewhere', async () => {
+        const mixedSchema = vv.object({
+            email: vv.string().required().email().refine(async (v) => {
+                await new Promise((r) => setTimeout(r, 5));
+                return v !== 'taken@test.com';
+            }, 'Email already taken'),
+            name: vv.string().required().minLength(3),
+        });
+        const form = { email: 'a@a.com', name: 'ab' };
+        const o = useValidationOrchestrator({
+            schema: mixedSchema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
+            onFieldError: () => {},
+        });
+        // 'name' has no async rule of its own — triggerField must not wrap it in withTimeout, just
+        // run fc.validateFieldAsync() directly, and still resolve with its real sync error.
+        const error = await o.triggerField('name', 'ab');
+        expect(error).toEqual(expect.arrayContaining([expect.any(String)]));
+    });
+
+    it('triggerField on a field absent from the schema (hasAsyncRules fallback) does not reject the promise', async () => {
+        const o = useValidationOrchestrator({
+            schema: asyncEmailSchema([], 5), getForm: () => ({ email: '' }), parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
+            onFieldError: () => {},
+        });
+        await expect(o.triggerField('notInSchema', 'x')).resolves.not.toBeInstanceOf(Error);
+    });
+
     it('destroy() stops any further writes', async () => {
         const form = { email: 'taken@test.com' };
         const o = useValidationOrchestrator({

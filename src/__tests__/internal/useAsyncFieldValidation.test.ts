@@ -46,6 +46,34 @@ describe('useAsyncFieldValidation', () => {
         expect(onB).toHaveBeenCalledWith(['err']); // unaffected by cancelling 'a'
     });
 
+    it('cancelFieldAsync clears a still-pending (not yet fired) debounce timer, preventing it from ever settling', async () => {
+        const fc = makeFc(() => ['err'], 10);
+        const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 50, asyncTimeout: 1000 });
+        const onResolve = vi.fn();
+        a.scheduleFieldAsync({ field: 'email', value: 'x', getAllData: () => ({}) }, onResolve);
+        a.cancelFieldAsync('email'); // debounce timer hasn't fired yet — this is the "existing timer" branch
+        await new Promise((r) => setTimeout(r, 70));
+        expect(onResolve).not.toHaveBeenCalled();
+    });
+
+    it('cancelAll with no tracked fields still settles isValidating to false', () => {
+        const fc = makeFc(() => ['err'], 10);
+        const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000 });
+        expect(() => a.cancelAll()).not.toThrow();
+        expect(a.isValidating.value).toBe(false);
+    });
+
+    it('cancelAll defaults a tracked field\'s epoch to 1 (not NaN) when it was never scheduled through scheduleFieldAsync', async () => {
+        const fc = makeFc(() => ['err'], 10);
+        const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000 });
+        // asyncInFlight/fieldEpoch are exposed because useValidationOrchestrator reads them directly
+        // (settleTriggerField) — simulates a field tracked as in-flight whose epoch was never set.
+        a.asyncInFlight.set('externallyTracked', 1);
+        expect(a.fieldEpoch.has('externallyTracked')).toBe(false);
+        a.cancelAll();
+        expect(a.fieldEpoch.get('externallyTracked')).toBe(1);
+    });
+
     it('cancelAll clears every pending timer', async () => {
         const fc = makeFc(() => ['err'], 20);
         const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000 });

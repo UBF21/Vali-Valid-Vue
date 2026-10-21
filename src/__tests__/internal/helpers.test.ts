@@ -53,6 +53,11 @@ describe('isStaleEpoch', () => {
         const fieldEpoch = new Map([['email', 3]]);
         expect(isStaleEpoch({ current: 1 }, fieldEpoch, { field: 'email', epoch: 1, fieldEpoch: 2 })).toBe(true);
     });
+
+    it('treats a field never seen in the per-field epoch map as epoch 0 (not stale against a fresh snapshot of 0)', () => {
+        const fieldEpoch = new Map<string, number>();
+        expect(isStaleEpoch({ current: 0 }, fieldEpoch, { field: 'neverScheduled', epoch: 0, fieldEpoch: 0 })).toBe(false);
+    });
 });
 
 describe('incrementInFlight / decrementInFlight', () => {
@@ -68,6 +73,13 @@ describe('incrementInFlight / decrementInFlight', () => {
         const map = new Map([['a', 1]]);
         decrementInFlight(map, 'a');
         expect(map.has('a')).toBe(false);
+    });
+
+    it('decrements a counter above zero without deleting the key', () => {
+        const map = new Map([['a', 2]]);
+        decrementInFlight(map, 'a');
+        expect(map.get('a')).toBe(1);
+        expect(map.has('a')).toBe(true);
     });
 });
 
