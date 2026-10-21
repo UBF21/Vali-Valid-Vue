@@ -77,6 +77,17 @@ describe('useAsyncFieldValidation', () => {
         expect(a.isValidating.value).toBe(false);
     });
 
+    it('cancelAll invalidates a call that already escaped debounce and is genuinely in-flight', async () => {
+        const fc = makeFc(() => ['err'], 20);
+        const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000 });
+        const onResolve = vi.fn();
+        a.scheduleFieldAsync({ field: 'a', value: 'x', getAllData: () => ({}) }, onResolve);
+        await new Promise((r) => setTimeout(r, 5)); // debounce (0ms) has fired; validator call is in-flight
+        a.cancelAll();
+        await new Promise((r) => setTimeout(r, 40));
+        expect(onResolve).not.toHaveBeenCalled();
+    });
+
     it('destroy() invalidates any in-flight result and cancels all timers', async () => {
         const fc = makeFc(() => ['err'], 20);
         const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000 });

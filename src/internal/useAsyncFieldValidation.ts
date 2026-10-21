@@ -55,6 +55,11 @@ export function useAsyncFieldValidation<S extends Shape>({ fc, parseOptions, deb
     }
 
     function cancelAll(): void {
+        // Bump every tracked field's own epoch so a call that already escaped debounce and is
+        // genuinely in-flight (awaiting fc.validateFieldAsync) still fails its isStaleEpoch check
+        // in settleField — clearing the timers/map alone doesn't touch that in-flight promise.
+        const fields = new Set([...debounceTimers.keys(), ...asyncInFlight.keys()]);
+        fields.forEach((field) => { fieldEpoch.set(field, (fieldEpoch.get(field) ?? 0) + 1); });
         debounceTimers.forEach((t) => clearTimeout(t));
         debounceTimers.clear();
         asyncInFlight.clear();
