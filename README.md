@@ -1,6 +1,6 @@
 # vali-valid-vue
 
-Vue 3 composable for [vali-valid](https://www.npmjs.com/package/vali-valid) — `useValiValid` with reactive state, async validation, i18n, criteriaMode, and full TypeScript support.
+Vue 3 composable for [vali-valid](https://www.npmjs.com/package/vali-valid) v4 — `useValiValid` for form validation (schema-first, built on `vali-valid/form`'s `FormController`).
 
 [![npm](https://img.shields.io/npm/v/vali-valid-vue)](https://www.npmjs.com/package/vali-valid-vue)
 [![license](https://img.shields.io/npm/l/vali-valid-vue)](LICENSE)
@@ -13,7 +13,14 @@ Vue 3 composable for [vali-valid](https://www.npmjs.com/package/vali-valid) — 
 npm install vali-valid-vue vali-valid
 ```
 
-> **Note:** `vali-valid` must be version **≥ 3.1.0**.
+> **Note:** `vali-valid` must be version **≥ 4.3.0**.
+
+> **Breaking change vs. 1.x:** this release targets `vali-valid` v4's schema-first API
+> (`vv.object({...})`), not the v3 array-of-rules API (`validations: [...]`, `rule().build()`).
+> There is no automatic per-field value sanitization anymore (`form` — a `reactive()` proxy —
+> always holds raw values), and dynamic rule mutation (`addFieldValidation`/
+> `removeFieldValidation`/`setFieldValidations`/`clearFieldValidations`) is gone — use `.when()`
+> on the schema for conditional validation instead.
 
 ---
 
@@ -22,27 +29,19 @@ npm install vali-valid-vue vali-valid
 ```vue
 <script setup lang="ts">
 import { useValiValid } from 'vali-valid-vue';
-import { rule } from 'vali-valid';
+import { vv } from 'vali-valid';
 
-interface LoginForm {
-  email: string;
-  password: string;
-}
-
-const { form, errors, handleChange, validate } = useValiValid<LoginForm>({
-  initial: { email: '', password: '' },
-  validations: [
-    { field: 'email',    validations: rule().required().email().build() },
-    { field: 'password', validations: rule().required().minLength(8).build() },
-  ],
+const loginSchema = vv.object({
+  email: vv.string().required().email(),
+  password: vv.string().required().minLength(8),
 });
 
-async function onSubmit() {
-  const result = await validate();
-  if (result.isValid) {
-    console.log('Submit:', form);
-  }
-}
+const { form, errors, handleChange, handleSubmit } = useValiValid({
+  schema: loginSchema,
+  initial: { email: '', password: '' },
+});
+
+const onSubmit = handleSubmit((values) => console.log('Submit:', values));
 </script>
 
 <template>
@@ -75,41 +74,39 @@ async function onSubmit() {
 
 ## Async validation
 
-Use `rule().asyncPattern()` for server-side checks like username availability. The composable sets `isValidating` to `true` while the async rule is pending.
+Use `.refine(async (value) => ...)` for server-side checks like username availability. The
+composable sets `isValidating` to `true` while the async rule is pending, and debounces it via
+`debounceMs`.
 
 ```vue
 <script setup lang="ts">
 import { useValiValid } from 'vali-valid-vue';
-import { rule } from 'vali-valid';
+import { vv } from 'vali-valid';
 
-const { form, errors, isValidating, handleChange, validate } = useValiValid({
-  initial: { username: '', email: '', password: '' },
-  validations: [
-    {
-      field: 'username',
-      validations: rule()
-        .required()
-        .minLength(3)
-        .maxLength(20)
-        .asyncPattern(
-          async (value: string) => {
-            const res = await fetch(`/api/users/check?username=${value}`);
-            const { available } = await res.json();
-            return available; // true = valid, false = invalid
-          },
-          'Username is already taken.'
-        )
-        .build(),
+const registerSchema = vv.object({
+  username: vv.string().required().minLength(3).maxLength(20).refine(
+    async (value) => {
+      const res = await fetch(`/api/users/check?username=${value}`);
+      const { available } = await res.json();
+      return available; // true = valid, false = invalid
     },
-    { field: 'email',    validations: rule().required().email().build() },
-    { field: 'password', validations: rule().required().minLength(8).passwordStrength().build() },
-  ],
-  debounceMs: 400,
+    'Username is already taken.'
+  ),
+  email: vv.string().required().email(),
+  password: vv.string().required().minLength(8),
 });
+
+const { form, errors, isValidating, handleChange, handleSubmit } = useValiValid({
+  schema: registerSchema,
+  initial: { username: '', email: '', password: '' },
+  debounceMs: 400, // debounce async validators to avoid a request per keystroke
+});
+
+const onSubmit = handleSubmit((values) => console.log('Submit:', values));
 </script>
 
 <template>
-  <form @submit.prevent="validate()">
+  <form @submit.prevent="onSubmit">
     <div>
       <input placeholder="Username" :value="form.username"
         @input="handleChange('username', ($event.target as HTMLInputElement).value)" />
@@ -124,37 +121,52 @@ const { form, errors, isValidating, handleChange, validate } = useValiValid({
 
 ---
 
+## Conditional validation — `.when()`
+
+Dynamic rule mutation (`addFieldValidation`, etc.) is gone in v4 — express conditional fields
+directly on the schema instead:
+
+```ts
+import { vv } from 'vali-valid';
+
+const schema = vv.object({
+  country: vv.string().required(),
+  state: vv.string().when('country', { is: 'US', then: vv.string().required() }),
+});
+```
+
+---
+
 ## i18n — runtime locale switching
 
-`vali-valid` ships with built-in error messages in **EN, ES, PT, FR and DE**. Call `setLocale()` and re-run `validate()` to update all messages instantly.
+`vali-valid` ships with built-in error messages in **EN, ES, PT, FR and DE**. Pass a per-instance
+`locale` to the composable, or call `setLocale()` on the core package to change the global
+default.
 
 ```vue
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useValiValid } from 'vali-valid-vue';
-import { rule, setLocale } from 'vali-valid';
+import { vv } from 'vali-valid';
 
 const locales = ['en', 'es', 'pt', 'fr', 'de'] as const;
-const locale = ref('en');
+const locale = ref<typeof locales[number]>('en');
 
-const { form, errors, handleChange, validate } = useValiValid({
-  initial: { name: '', email: '' },
-  validations: [
-    { field: 'name',  validations: rule().required().minLength(3).build() },
-    { field: 'email', validations: rule().required().email().build() },
-  ],
+const schema = vv.object({
+  name: vv.string().required().minLength(3),
+  email: vv.string().required().email(),
 });
 
-async function switchLocale(l: string) {
-  locale.value = l;
-  setLocale(l as any);
-  await validate(); // re-validate so messages appear in the new language
-}
+const { form, errors, handleChange, validate } = useValiValid({
+  schema,
+  initial: { name: '', email: '' },
+  locale: locale.value, // per-instance override — does not mutate the global locale
+});
 </script>
 
 <template>
   <div>
-    <button v-for="l in locales" :key="l" @click="switchLocale(l)"
+    <button v-for="l in locales" :key="l" @click="locale = l"
       :style="{ fontWeight: locale === l ? 'bold' : 'normal' }">
       {{ l.toUpperCase() }}
     </button>
@@ -167,10 +179,13 @@ async function switchLocale(l: string) {
       @input="handleChange('email', ($event.target as HTMLInputElement).value)" />
     <p v-for="msg in (errors.email || [])" :key="msg">{{ msg }}</p>
 
-    <button @click="validate()">Validate ({{ locale.toUpperCase() }})</button>
+    <button @click="validate()">Validate</button>
   </div>
 </template>
 ```
+
+> `locale` is read once when `useValiValid` is called — build a new composable instance (e.g. key
+> the component on `locale`) if you need the override itself to change reactively.
 
 ---
 
@@ -179,11 +194,12 @@ async function switchLocale(l: string) {
 Control whether all failing rules are returned or only the first one per field.
 
 ```ts
+// Default: 'all' — all failing rules returned as string[]
+// 'firstError' — only the first failing rule returned
+
 const { errors } = useValiValid({
+  schema: vv.object({ password: vv.string().required().minLength(8) }),
   initial: { password: '' },
-  validations: [
-    { field: 'password', validations: rule().required().minLength(8).passwordStrength().build() },
-  ],
   criteriaMode: 'firstError', // stops at the first failing rule
 });
 ```
@@ -192,10 +208,11 @@ const { errors } = useValiValid({
 
 ## Server-side errors
 
-After a form submission that returns a 422, merge server errors directly into the composable state:
+After a form submission that returns a 422, merge server errors directly into the composable
+state:
 
 ```ts
-const { setServerErrors } = useValiValid({ ... });
+const { setServerErrors } = useValiValid({ schema, initial });
 
 async function onSubmit() {
   const res = await api.register(form);
@@ -209,31 +226,12 @@ async function onSubmit() {
 
 ---
 
-## Dynamic rules
-
-Add, remove, or replace validation rules at runtime — useful for conditional fields:
-
-```ts
-const { addFieldValidation, clearFieldValidations } = useValiValid({ ... });
-
-// Show a coupon field only for 'pro' plan
-watch(plan, (val) => {
-  if (val === 'pro') {
-    addFieldValidation('coupon', rule().required().minLength(4).build());
-  } else {
-    clearFieldValidations('coupon');
-  }
-});
-```
-
----
-
 ## Options
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `initial` | `T` | required | Initial form values |
-| `validations` | `FieldValidationConfig<T>[]` | `[]` | Validation rules per field |
+| `schema` | `ObjectSchema<S>` | required | The form's schema — built with `vv.object({...})` |
+| `initial` | `ObjectSchema<S>['_output']` | required | Initial form values (stored as-is, no sanitization) |
 | `locale` | `string` | global locale | Per-instance locale override (`'en'`, `'es'`, `'pt'`, `'fr'`, `'de'`) |
 | `criteriaMode` | `'all' \| 'firstError'` | `'all'` | Return all errors or stop at first |
 | `validateOnMount` | `boolean` | `false` | Run full validation immediately on mount |
@@ -246,31 +244,31 @@ watch(plan, (val) => {
 
 ## Return value
 
-All returned properties are reactive (`ref` or `reactive` internally — access them directly in `<template>` or in `<script setup>`).
+`form`/`errors` are `reactive()` proxies (mutate their properties directly, do not reassign);
+everything else is a Vue `ref`/`computed`/`shallowRef` — access all of them directly in
+`<template>` or in `<script setup>`.
 
 | Property / Method | Type | Description |
 |---|---|---|
 | `form` | `T` | Current form values (reactive) |
-| `errors` | `Partial<Record<keyof T, string[]>>` | Current validation errors per field |
-| `isValid` | `boolean` | `true` when there are no errors |
-| `isValidating` | `boolean` | `true` while an async validator is running |
-| `isSubmitted` | `boolean` | `true` after the first `validate()` call |
-| `submitCount` | `number` | Number of times `validate()` has been called |
-| `touchedFields` | `Partial<Record<keyof T, boolean>>` | Fields that have been interacted with |
-| `dirtyFields` | `Partial<Record<keyof T, boolean>>` | Fields whose value differs from `initial` |
+| `errors` | `FormErrors<T>` (`{ [K in keyof T]?: string[] \| null }`) | Current validation errors per field |
+| `isValid` | `ComputedRef<boolean>` | `true` when all validated fields are null (valid) or untouched |
+| `isValidating` | `Ref<boolean>` | `true` while an async validator is running |
+| `isSubmitted` | `Ref<boolean>` | `true` after the first `validate()`/`handleSubmit()` call |
+| `isSubmitting` | `Ref<boolean>` | `true` while `handleSubmit()` is executing |
+| `submitCount` | `Ref<number>` | Number of times `validate()`/`handleSubmit()` has been called |
+| `touchedFields` | `ShallowRef<Set<keyof T>>` | Fields the user has blurred at least once |
+| `dirtyFields` | `ShallowRef<Set<keyof T>>` | Fields whose value differs from `initial` |
 | `handleChange(field, value)` | `void` | Update a field value and trigger validation |
 | `handleBlur(field)` | `void` | Mark a field as touched and trigger blur validation |
-| `validate()` | `Promise<{ isValid: boolean; errors: … }>` | Validate the entire form |
-| `trigger(field?)` | `Promise<void>` | Validate one field or the whole form |
+| `validate()` | `Promise<FormErrors<T>>` | Validate the entire form |
+| `trigger(field?)` | `Promise<FormErrors<T>>` | Validate one field or the whole form |
 | `reset(newInitial?)` | `void` | Reset form and errors to initial (or new) values |
-| `setValues(values)` | `void` | Patch multiple field values without validation |
+| `handleSubmit(onSubmit)` | `(e?: Event) => Promise<void>` | Wraps a submit handler: validates first, calls handler only if valid |
+| `setValues(values)` | `void` | Patch multiple field values and trigger validation |
 | `setServerErrors(errors)` | `void` | Merge server-side errors into the error state |
 | `clearErrors(field?)` | `void` | Clear one field's error or all errors |
-| `getValues()` | `T` | Snapshot of the current form values |
-| `addFieldValidation(field, rules)` | `void` | Add validation rules to a field at runtime |
-| `removeFieldValidation(field, type)` | `void` | Remove a specific rule type from a field |
-| `setFieldValidations(field, rules)` | `void` | Replace all rules for a field |
-| `clearFieldValidations(field)` | `void` | Remove all rules from a field |
+| `getValues()` | `T` | Deep clone of the current form values |
 
 ---
 
@@ -279,13 +277,13 @@ All returned properties are reactive (`ref` or `reactive` internally — access 
 | Peer dependency | Minimum version |
 |---|---|
 | `vue` | `3.0.0` |
-| `vali-valid` | `3.1.0` |
+| `vali-valid` | `4.3.0` |
 
 ---
 
 ## Links
 
-- [Documentation](https://vali-valid.dev/vue)
+- [Documentation](https://vali-valid-docs.netlify.app/vue)
 - [vali-valid core on npm](https://www.npmjs.com/package/vali-valid)
 - [GitHub](https://github.com/UBF21/Vali-Valid-Vue)
 
