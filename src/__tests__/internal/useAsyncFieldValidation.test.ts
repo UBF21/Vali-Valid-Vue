@@ -125,4 +125,22 @@ describe('useAsyncFieldValidation', () => {
         await new Promise((r) => setTimeout(r, 30));
         expect(onResolve).not.toHaveBeenCalled();
     });
+
+    it('bumpEpoch() after destroy() does not wrap epoch back into a valid-looking range', async () => {
+        const fc = makeFc(() => ['err'], 5);
+        const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000 });
+        a.destroy();
+        expect(a.getEpoch()).toBe(-1);
+        // A consumer retaining the object past its lifecycle calling bumpEpoch() must not revive
+        // the sentinel — without the `destroyed` guard, -1 + 1 wraps to 0, a valid-looking epoch
+        // that could collide with a legitimate pre-destroy snapshot.
+        const bumped = a.bumpEpoch();
+        expect(bumped).toBe(-1);
+        expect(a.getEpoch()).toBe(-1);
+        // A result captured before destroy (epoch 0) must still read as stale post-destroy.
+        const onResolve = vi.fn();
+        a.scheduleFieldAsync({ field: 'a', value: 'x', getAllData: () => ({}) }, onResolve);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(onResolve).not.toHaveBeenCalled();
+    });
 });

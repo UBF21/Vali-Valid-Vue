@@ -37,6 +37,7 @@ export function useAsyncFieldValidation<S extends Shape>({ fc, parseOptions, deb
     const isValidating = ref(false);
     // Global epoch: bumped by the caller (validate()/reset()) to invalidate stale results.
     let epoch = 0;
+    let destroyed = false;
     // Per-field epoch: bumped by cancelFieldAsync to cancel one field without breaking validate().
     const fieldEpoch = new Map<string, number>();
     const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -71,6 +72,10 @@ export function useAsyncFieldValidation<S extends Shape>({ fc, parseOptions, deb
     }
 
     function bumpEpoch(): number {
+        // Once destroyed, epoch stays pinned at the sentinel — incrementing it would wrap back
+        // into the valid range (-1 + 1 = 0) and could collide with a legitimate pre-destroy
+        // epoch:0 snapshot, defeating the sentinel set by destroy().
+        if (destroyed) return epoch;
         epoch += 1;
         return epoch;
     }
@@ -115,6 +120,7 @@ export function useAsyncFieldValidation<S extends Shape>({ fc, parseOptions, deb
      * it can never write to state after the component is gone. */
     function destroy(): void {
         cancelAll();
+        destroyed = true;
         epoch = -1; // sentinel: stale check always fails after destroy
         isValidating.value = false;
     }
