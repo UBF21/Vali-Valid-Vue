@@ -1,0 +1,116 @@
+import { ref } from 'vue';
+import type { FormController } from 'vali-valid/form';
+import type { ParseOptions } from 'vali-valid';
+import { decrementInFlight, incrementInFlight, isStaleEpoch, withTimeout } from './helpers';
+import type { Shape } from './types';
+
+interface UseAsyncFieldValidationDeps<S extends Shape> {
+    fc: FormController<S>;
+    parseOptions: ParseOptions;
+    debounceMs: number;
+    asyncTimeout: number;
+}
+
+/** One field's pending async-validation call: the field name, the NEW value being validated
+ * (frozen at schedule time), and a THUNK for the full-form snapshot `.when()`-dependent fields
+ * need, read at SETTLE time (not schedule time) so a sibling field edited during this field's
+ * debounce/in-flight window isn't validated against stale sibling data. */
+interface FieldCall {
+    field: string;
+    value: unknown;
+    getAllData: () => Record<string, unknown>;
+}
+
+type OnResolve = (error: string[] | null) => void;
+
+/**
+ * Encapsulates debounced-async-field-validation: scheduling a debounced `validateFieldAsync()`
+ * call, guarding its result against a newer call on the same field superseding it (per-field
+ * epoch) or a whole-form `validate()`/`reset()` superseding it (global epoch), and reporting
+ * whether anything is still in flight (`isValidating`).
+ *
+ * Unlike a React hook, this composable's enclosing function body runs ONCE per `useValiValid()`
+ * call (Vue composables don't re-run per render) — so `epoch`/`fieldEpoch`/the debounce-timer and
+ * in-flight maps are plain closure variables, not `useRef`-wrapped state.
+ */
+export function useAsyncFieldValidation<S extends Shape>({ fc, parseOptions, debounceMs, asyncTimeout }: UseAsyncFieldValidationDeps<S>) {
+    const isValidating = ref(false);
+    // Global epoch: bumped by the caller (validate()/reset()) to invalidate stale results.
+    let epoch = 0;
+    // Per-field epoch: bumped by cancelFieldAsync to cancel one field without breaking validate().
+    const fieldEpoch = new Map<string, number>();
+    const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const asyncInFlight = new Map<string, number>();
+
+    function checkIsValidating(): void {
+        if (debounceTimers.size === 0 && asyncInFlight.size === 0) isValidating.value = false;
+    }
+
+    function cancelFieldAsync(field: string): void {
+        const existing = debounceTimers.get(field);
+        if (existing) { clearTimeout(existing); debounceTimers.delete(field); }
+        asyncInFlight.delete(field);
+        fieldEpoch.set(field, (fieldEpoch.get(field) ?? 0) + 1);
+        checkIsValidating();
+    }
+
+    function cancelAll(): void {
+        debounceTimers.forEach((t) => clearTimeout(t));
+        debounceTimers.clear();
+        asyncInFlight.clear();
+    }
+
+    function bumpEpoch(): number {
+        epoch += 1;
+        return epoch;
+    }
+
+    function getEpoch(): number {
+        return epoch;
+    }
+
+    async function settleField(call: FieldCall, snapshot: { epoch: number; fieldEpoch: number }, onResolve: OnResolve): Promise<void> {
+        const error = await withTimeout(fc.validateFieldAsync(call.field as keyof S, call.value, call.getAllData(), parseOptions), asyncTimeout);
+        if (!isStaleEpoch({ current: epoch }, fieldEpoch, { field: call.field, ...snapshot })) onResolve(error);
+    }
+
+    async function runFieldSettle(call: FieldCall, snapshot: { epoch: number; fieldEpoch: number }, onResolve: OnResolve): Promise<void> {
+        debounceTimers.delete(call.field);
+        incrementInFlight(asyncInFlight, call.field);
+        try {
+            await settleField(call, snapshot, onResolve);
+        } catch {
+            // leave existing error — "network hiccup keeps the last known-good error" contract
+        } finally {
+            decrementInFlight(asyncInFlight, call.field);
+            checkIsValidating();
+        }
+    }
+
+    /** Bumps THIS field's own epoch on every call — not the global one — so a newer call for
+     * field A supersedes an older in-flight call for field A without also invalidating any OTHER
+     * field's unrelated in-flight work. */
+    function scheduleFieldAsync(call: FieldCall, onResolve: OnResolve, delayMs: number = debounceMs): void {
+        const existing = debounceTimers.get(call.field);
+        if (existing) clearTimeout(existing);
+        isValidating.value = true;
+        const myFieldEpoch = (fieldEpoch.get(call.field) ?? 0) + 1;
+        fieldEpoch.set(call.field, myFieldEpoch);
+        const snapshot = { epoch, fieldEpoch: myFieldEpoch };
+        const timer = setTimeout(() => { void runFieldSettle(call, snapshot, onResolve); }, delayMs);
+        debounceTimers.set(call.field, timer);
+    }
+
+    /** Called from `onUnmounted` by the public composable — invalidates any in-flight promise so
+     * it can never write to state after the component is gone. */
+    function destroy(): void {
+        cancelAll();
+        epoch = -1; // sentinel: stale check always fails after destroy
+        isValidating.value = false;
+    }
+
+    return {
+        isValidating, scheduleFieldAsync, cancelFieldAsync, cancelAll, bumpEpoch, getEpoch,
+        fieldEpoch, asyncInFlight, checkIsValidating, destroy,
+    };
+}
