@@ -3,6 +3,22 @@
 All notable changes to vali-valid-vue are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
+## [2.1.0] — 2026-10-22
+
+### Added
+- `fieldMeta(field)` — returns whatever was passed to that field's `.meta({...})` call on the
+  schema, or `undefined` if it never called `.meta()`. Lets a form UI auto-render a
+  label/placeholder/widget without reaching into schema internals. Thin pass-through to
+  `FormController.fieldMeta()` (`vali-valid` v4.4.0+).
+- `validateArrayItem(field, value, options?)` / `validateArrayItemAsync(field, value, options?)` —
+  validates one array element against the field's item schema in isolation (e.g. live feedback on
+  an "add tag" input before it's pushed into the array), without re-running the whole array's own
+  `.min()`/`.max()`/`.arrayUnique()` checks. Throws if `field` isn't a `vv.array()` field. Thin
+  pass-throughs to `FormController.validateArrayItem()`/`validateArrayItemAsync()`.
+
+### Notes
+- `peerDependencies.vali-valid` bumped from `>=4.3.0` to `>=4.4.0`.
+
 ## [2.0.0] — 2026-10-21
 
 ### Breaking

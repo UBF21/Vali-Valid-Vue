@@ -269,6 +269,9 @@ everything else is a Vue `ref`/`computed`/`shallowRef` — access all of them di
 | `setServerErrors(errors)` | `void` | Merge server-side errors into the error state |
 | `clearErrors(field?)` | `void` | Clear one field's error or all errors |
 | `getValues()` | `T` | Deep clone of the current form values |
+| `fieldMeta(field)` | `Record<string, unknown> \| undefined` | Whatever was passed to `field`'s `.meta({...})` call on the schema, or `undefined` if it never called `.meta()` — lets a form UI auto-render a label/placeholder/widget without reaching into schema internals |
+| `validateArrayItem(field, value, options?)` | `string[] \| null` | Validates one array element against `field`'s item schema in isolation (e.g. live feedback on an "add tag" input before it's pushed into the array), without re-running the whole array's own `.min()`/`.max()`/`.arrayUnique()` checks. Throws if `field` isn't a `vv.array()` field |
+| `validateArrayItemAsync(field, value, options?)` | `Promise<string[] \| null>` | Async counterpart of `validateArrayItem()` for an item schema with async rules |
 
 ---
 
@@ -277,7 +280,7 @@ everything else is a Vue `ref`/`computed`/`shallowRef` — access all of them di
 | Peer dependency | Minimum version |
 |---|---|
 | `vue` | `3.0.0` |
-| `vali-valid` | `4.3.0` |
+| `vali-valid` | `4.4.0` |
 
 ---
 

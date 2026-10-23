@@ -55,4 +55,14 @@ export interface UseValiValidReturn<T extends Record<string, any>> {
     trigger(field?: keyof T): Promise<FormErrors<T>>;
     clearErrors(field?: keyof T): void;
     getValues(): T;
+    /** Whatever was passed to `field`'s `.meta({...})` call on the schema, or `undefined` if it
+     * never called `.meta()`. Lets a form UI auto-render a label/placeholder/widget. */
+    fieldMeta(field: keyof T): Record<string, unknown> | undefined;
+    /** Validates one array element against `field`'s item schema in isolation (e.g. live feedback
+     * on an "add tag" input before it's pushed into the array) — without re-running the whole
+     * array's own `.min()`/`.max()`/`.arrayUnique()` checks. Throws if `field` isn't a
+     * `vv.array()` field. */
+    validateArrayItem(field: keyof T, value: unknown, options?: ParseOptions): string[] | null;
+    /** Async counterpart of `validateArrayItem()` for an item schema with async rules. */
+    validateArrayItemAsync(field: keyof T, value: unknown, options?: ParseOptions): Promise<string[] | null>;
 }

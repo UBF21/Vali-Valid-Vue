@@ -159,6 +159,9 @@ function buildReturn<T extends Record<string, any>>(
         trigger: (field) => trigger(ctx, field),
         clearErrors: (field) => clearErrors(ctx, field),
         getValues: () => getValues(ctx),
+        fieldMeta: (field) => ctx.orchestrator.fieldMeta(String(field)),
+        validateArrayItem: (field, value, options) => ctx.orchestrator.validateArrayItem(String(field), value, options),
+        validateArrayItemAsync: (field, value, options) => ctx.orchestrator.validateArrayItemAsync(String(field), value, options),
     };
 }
 

@@ -294,6 +294,49 @@ describe('useValiValid', () => {
         }
     });
 
+    it('fieldMeta() returns the data passed to .meta() on that field', () => {
+        const schemaWithMeta = vv.object({
+            email: vv.string().required().email().meta({ label: 'Email', widget: 'email' }),
+            name: vv.string().required(),
+        });
+        const { result } = withSetup(() => useValiValid({ schema: schemaWithMeta, initial: { email: '', name: '' } }));
+        expect(result.fieldMeta('email')).toEqual({ label: 'Email', widget: 'email' });
+    });
+
+    it('fieldMeta() returns undefined for a field with no .meta() call', () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: '', name: '' } }));
+        expect(result.fieldMeta('name')).toBeUndefined();
+    });
+
+    it('validateArrayItem() validates one item without triggering the array\'s own .min() check', () => {
+        const tagsSchema = vv.object({
+            tags: vv.array(vv.string().minLength(2)).min(3),
+        });
+        const { result } = withSetup(() => useValiValid({ schema: tagsSchema, initial: { tags: [] } }));
+        expect(result.validateArrayItem('tags', 'ok')).toBeNull();
+        expect(result.validateArrayItem('tags', 'x')).toEqual(expect.arrayContaining([expect.any(String)]));
+    });
+
+    it('validateArrayItemAsync() validates one item against an async item schema', async () => {
+        const takenTags = ['taken'];
+        const tagsSchema = vv.object({
+            tags: vv.array(
+                vv.string().refine(async (v) => {
+                    await new Promise((r) => setTimeout(r, 5));
+                    return !takenTags.includes(v);
+                }, 'Tag already taken')
+            ),
+        });
+        const { result } = withSetup(() => useValiValid({ schema: tagsSchema, initial: { tags: [] } }));
+        await expect(result.validateArrayItemAsync('tags', 'free')).resolves.toBeNull();
+        await expect(result.validateArrayItemAsync('tags', 'taken')).resolves.toEqual(['Tag already taken']);
+    });
+
+    it('validateArrayItem() throws when the field is not a vv.array() field', () => {
+        const { result } = withSetup(() => useValiValid({ schema: loginSchema, initial: { email: '', name: '' } }));
+        expect(() => result.validateArrayItem('email', 'x')).toThrow();
+    });
+
     it('unmount invalidates in-flight async work and resets isValidating', async () => {
         const { result, unmount } = withSetup(() => useValiValid({
             schema: asyncEmailSchema(['taken@test.com'], 30), initial: { email: '' }, debounceMs: 0,
