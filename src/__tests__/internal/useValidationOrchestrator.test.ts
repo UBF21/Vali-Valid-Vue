@@ -27,7 +27,7 @@ describe('useValidationOrchestrator', () => {
         const errors: Record<string, string[] | null> = {};
         const o = useValidationOrchestrator({
             schema: loginSchema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: (f, e) => { errors[f] = e; },
+            onFieldResult: (f, e) => { errors[f] = e; },
         });
         o.runFieldValidation('email', 'bad');
         expect(errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
@@ -38,7 +38,7 @@ describe('useValidationOrchestrator', () => {
         const errors: Record<string, string[] | null> = {};
         const o = useValidationOrchestrator({
             schema: crossFieldSchema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: (f, e) => { errors[f] = e; },
+            onFieldResult: (f, e) => { errors[f] = e; },
         });
         o.runFieldValidation('state', '');
         expect(errors.state).toBeNull();
@@ -51,7 +51,7 @@ describe('useValidationOrchestrator', () => {
         const form = { email: '', name: '' };
         const o = useValidationOrchestrator({
             schema: loginSchema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
         const { errors, epoch } = await o.validateAll();
         expect(errors.email).toEqual(expect.arrayContaining([expect.any(String)]));
@@ -66,7 +66,7 @@ describe('useValidationOrchestrator', () => {
         let form = { email: 'taken@test.com' };
         const o = useValidationOrchestrator({
             schema: asyncEmailSchema(['taken@test.com'], 20), getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
         const pending = o.validateAll();
         // Mutate the live form while validateAll() is still awaiting the engine.
@@ -81,9 +81,9 @@ describe('useValidationOrchestrator', () => {
         const form = { email: 'bad', name: 'abc' };
         const o = useValidationOrchestrator({
             schema: loginSchema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
-        const error = await o.triggerField('email', 'bad');
+        const { errors: error } = await o.triggerField('email', 'bad');
         expect(error).toEqual(expect.arrayContaining([expect.any(String)]));
     });
 
@@ -91,9 +91,9 @@ describe('useValidationOrchestrator', () => {
         const form = { email: 'taken@test.com' };
         const o = useValidationOrchestrator({
             schema: asyncEmailSchema(['taken@test.com'], 5), getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
-        const error = await o.triggerField('email', 'taken@test.com');
+        const { errors: error } = await o.triggerField('email', 'taken@test.com');
         expect(error).toEqual(['Email already taken']);
     });
 
@@ -101,9 +101,9 @@ describe('useValidationOrchestrator', () => {
         const schema = vv.object({ email: vv.string().refine(async () => { throw new Error('db down'); }, 'unreachable') });
         const form = { email: 'x' };
         const o = useValidationOrchestrator({
-            schema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000, onFieldError: () => {},
+            schema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000, onFieldResult: () => {},
         });
-        const error = await o.triggerField('email', 'x');
+        const { errors: error } = await o.triggerField('email', 'x');
         expect(error).toBeUndefined();
     });
 
@@ -112,13 +112,13 @@ describe('useValidationOrchestrator', () => {
         const calls: string[] = [];
         const o = useValidationOrchestrator({
             schema: asyncEmailSchema([], 40), getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: (_f, e) => { if (e) calls.push(e[0]); },
+            onFieldResult: (_f, e) => { if (e) calls.push(e[0]); },
         });
         const slowTrigger = o.triggerField('email', 'slow@test.com'); // 40ms validator
         await new Promise((r) => setTimeout(r, 5));
         o.runFieldValidation('email', 'fast@test.com'); // schedules a fresh async validation for the SAME field,
         // which bumps this field's epoch, so slowTrigger's result must be discarded as stale when it resolves.
-        const slowResult = await slowTrigger;
+        const { errors: slowResult } = await slowTrigger;
         expect(slowResult).toBeUndefined(); // stale — dropped, not written
     });
 
@@ -126,7 +126,7 @@ describe('useValidationOrchestrator', () => {
         const form = { email: 'x@test.com' };
         const o = useValidationOrchestrator({
             schema: asyncEmailSchema([], 20), getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
         const p = o.triggerField('email', 'x@test.com');
         expect(o.isValidating.value).toBe(true);
@@ -145,18 +145,18 @@ describe('useValidationOrchestrator', () => {
         const form = { email: 'a@a.com', name: 'ab' };
         const o = useValidationOrchestrator({
             schema: mixedSchema, getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
         // 'name' has no async rule of its own — triggerField must not wrap it in withTimeout, just
         // run fc.validateFieldAsync() directly, and still resolve with its real sync error.
-        const error = await o.triggerField('name', 'ab');
+        const { errors: error } = await o.triggerField('name', 'ab');
         expect(error).toEqual(expect.arrayContaining([expect.any(String)]));
     });
 
     it('triggerField on a field absent from the schema (hasAsyncRules fallback) does not reject the promise', async () => {
         const o = useValidationOrchestrator({
             schema: asyncEmailSchema([], 5), getForm: () => ({ email: '' }), parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
         await expect(o.triggerField('notInSchema', 'x')).resolves.not.toBeInstanceOf(Error);
     });
@@ -165,7 +165,7 @@ describe('useValidationOrchestrator', () => {
         const form = { email: 'taken@test.com' };
         const o = useValidationOrchestrator({
             schema: asyncEmailSchema(['taken@test.com'], 20), getForm: () => form, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000,
-            onFieldError: () => {},
+            onFieldResult: () => {},
         });
         o.runFieldValidation('email', 'taken@test.com');
         o.destroy();

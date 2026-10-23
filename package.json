@@ -1,6 +1,6 @@
 {
   "name": "vali-valid-vue",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Vue 3 composable for vali-valid — useValiValid with reactive state, async validation, trigger, clearErrors, and full TypeScript support",
   "main": "dist/cjs/index.js",
   "module": "dist/esm/index.mjs",
@@ -45,7 +45,7 @@
   "sideEffects": false,
   "peerDependencies": {
     "vue": ">=3.0.0",
-    "vali-valid": ">=4.4.0"
+    "vali-valid": ">=4.7.2"
   },
   "devDependencies": {
     "vue": "^3.4.0",

@@ -3,6 +3,25 @@
 All notable changes to vali-valid-vue are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
+## [2.2.0] — 2026-10-23
+
+### Added
+- `ruleSets` option — restricts which `.refine()`/`.superRefine()` checks tagged with a matching
+  `ruleSet` run during validation; untagged checks always run regardless. Forwarded straight
+  through to every `FormController` call via `parseOptions` (`vali-valid` v4.7.2+).
+- `warnings` — a new reactive state object (mirrors `errors`) holding each field's non-blocking
+  (`'warning'`/`'info'`-severity) issues, kept in sync from the SAME parse call as `errors` so
+  blocking and non-blocking issues never require a second validation pass. Populated by
+  `handleChange`/`handleBlur`/`setValues`/`trigger()`/`validate()`/`handleSubmit()` — anywhere
+  `errors` was already updated. Internally switches the field-level `FormController` calls from
+  `validateField()`/`validateFieldAsync()` to `validateFieldWithWarnings()`/
+  `validateFieldWithWarningsAsync()`.
+
+### Notes
+- `peerDependencies.vali-valid` bumped from `>=4.4.0` to `>=4.7.2`.
+- `clearErrors()` clears `errors` only, not `warnings` — unchanged scope, not part of this
+  release's ask.
+
 ## [2.1.0] — 2026-10-22
 
 ### Added

@@ -1,7 +1,7 @@
 import { computed, onMounted, onUnmounted, reactive } from 'vue';
 import type { ComputedRef } from 'vue';
 import type { ObjectSchema } from 'vali-valid';
-import type { FormErrors, Shape, UseValiValidOptions, UseValiValidReturn } from './internal/types';
+import type { FormErrors, FormWarnings, Shape, UseValiValidOptions, UseValiValidReturn } from './internal/types';
 import { computeIsValid, deepClone } from './internal/helpers';
 import { useValidationOrchestrator } from './internal/useValidationOrchestrator';
 import { useFieldTracking } from './internal/useFieldTracking';
@@ -19,6 +19,7 @@ type Submission = ReturnType<typeof useSubmissionLifecycle>;
 interface Ctx<T extends Record<string, any>> {
     form: T;
     errors: FormErrors<T>;
+    warnings: FormWarnings<T>;
     orchestrator: Orchestrator<T>;
     tracking: Tracking<T>;
     submission: Submission;
@@ -32,11 +33,13 @@ function clearKeys(obj: Record<string, unknown>): void {
 }
 
 async function validate<T extends Record<string, any>>(ctx: Ctx<T>): Promise<FormErrors<T>> {
-    const { errors: allErrors, epoch } = await ctx.orchestrator.validateAll();
+    const { errors: allErrors, warnings: allWarnings, epoch } = await ctx.orchestrator.validateAll();
     // Skip applying a result a LATER validate()/reset() call has already superseded.
     if (ctx.orchestrator.getEpoch() === epoch) {
         clearKeys(ctx.errors as Record<string, unknown>);
         Object.assign(ctx.errors, allErrors);
+        clearKeys(ctx.warnings as Record<string, unknown>);
+        Object.assign(ctx.warnings, allWarnings);
     }
     return allErrors;
 }
@@ -63,6 +66,7 @@ function reset<T extends Record<string, any>>(ctx: Ctx<T>, newInitial?: Partial<
     Object.keys(ctx.form).forEach((k) => { if (!(k in next)) delete (ctx.form as Record<string, unknown>)[k]; });
     Object.assign(ctx.form, next);
     clearKeys(ctx.errors as Record<string, unknown>);
+    clearKeys(ctx.warnings as Record<string, unknown>);
 }
 
 function getValues<T extends Record<string, any>>(ctx: Ctx<T>): T {
@@ -104,9 +108,11 @@ function setValues<T extends Record<string, any>>(ctx: Ctx<T>, values: Partial<T
 async function trigger<T extends Record<string, any>>(ctx: Ctx<T>, field?: keyof T): Promise<FormErrors<T>> {
     if (field === undefined) return validate(ctx);
     const fieldKey = String(field);
-    const error = await ctx.orchestrator.triggerField(fieldKey, ctx.form[field]);
-    // `undefined` means "leave the existing error as-is" (rejected/timed-out/stale) — NOT "clear it".
-    if (error !== undefined) (ctx.errors as Record<string, string[] | null>)[fieldKey] = error;
+    const { errors, warnings } = await ctx.orchestrator.triggerField(fieldKey, ctx.form[field]);
+    // `undefined` means "leave the existing error/warnings as-is" (rejected/timed-out/stale) —
+    // NOT "clear it".
+    if (errors !== undefined) (ctx.errors as Record<string, string[] | null>)[fieldKey] = errors;
+    if (warnings !== undefined) (ctx.warnings as Record<string, string[]>)[fieldKey] = warnings;
     return { ...ctx.errors } as FormErrors<T>;
 }
 
@@ -118,7 +124,7 @@ function clearErrors<T extends Record<string, any>>(ctx: Ctx<T>, field?: keyof T
 function buildCtx<S extends Shape, T extends Record<string, any>>(options: UseValiValidOptions<S>): Ctx<T> {
     const {
         schema, initial, validateOnBlur = false, validateOnSubmit = false, debounceMs = 0,
-        criteriaMode = 'all', locale, asyncTimeout = 10_000,
+        criteriaMode = 'all', locale, asyncTimeout = 10_000, ruleSets,
     } = options;
 
     const originalInitial = deepClone(initial) as T;
@@ -126,14 +132,16 @@ function buildCtx<S extends Shape, T extends Record<string, any>>(options: UseVa
     const submission = useSubmissionLifecycle();
     const form = reactive<T>(deepClone(originalInitial)) as T;
     const errors = reactive<FormErrors<T>>({}) as FormErrors<T>;
-    const onFieldError = (field: string, error: string[] | null): void => {
+    const warnings = reactive<FormWarnings<T>>({}) as FormWarnings<T>;
+    const onFieldResult = (field: string, error: string[] | null, fieldWarnings: string[]): void => {
         (errors as Record<string, string[] | null>)[field] = error;
+        (warnings as Record<string, string[]>)[field] = fieldWarnings;
     };
     const orchestrator = useValidationOrchestrator<S, T>({
-        schema, getForm: () => form, parseOptions: { criteriaMode, locale }, debounceMs, asyncTimeout, onFieldError,
+        schema, getForm: () => form, parseOptions: { criteriaMode, locale, ruleSets }, debounceMs, asyncTimeout, onFieldResult,
     });
 
-    return { form, errors, orchestrator, tracking, submission, originalInitial, validateOnBlur, validateOnSubmit };
+    return { form, errors, warnings, orchestrator, tracking, submission, originalInitial, validateOnBlur, validateOnSubmit };
 }
 
 function buildReturn<T extends Record<string, any>>(
@@ -142,6 +150,7 @@ function buildReturn<T extends Record<string, any>>(
     return {
         form: ctx.form,
         errors: ctx.errors,
+        warnings: ctx.warnings,
         isValid,
         isValidating: ctx.orchestrator.isValidating,
         isSubmitted: ctx.submission.isSubmitted,

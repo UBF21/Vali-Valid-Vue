@@ -1,6 +1,6 @@
 import type { FormController } from 'vali-valid/form';
 import type { SafeParseResult } from 'vali-valid';
-import type { FormErrors } from './types';
+import type { FormErrors, FormWarnings } from './types';
 
 export function deepClone<V>(value: V): V {
     if (value === null || typeof value !== 'object') return value;
@@ -26,6 +26,18 @@ export function toFullErrors<T>(fc: FormController<any>, fieldNames: string[], r
     const out: FormErrors<T> = {};
     for (const name of fieldNames) {
         (out as Record<string, string[] | null>)[name] = flat[name] ?? null;
+    }
+    return out;
+}
+
+/** Like `toFullErrors()`, but for the non-blocking `'warning'`/`'info'`-severity subset via
+ * `FormController.flattenWarnings()` — defaults a declared field with no warning to `[]`, never
+ * `undefined`, matching `validateFieldWithWarnings()`'s "always an array" contract. */
+export function toFullWarnings<T>(fc: FormController<any>, fieldNames: string[], result: SafeParseResult<unknown>): FormWarnings<T> {
+    const flat = fc.flattenWarnings(result);
+    const out: FormWarnings<T> = {};
+    for (const name of fieldNames) {
+        (out as Record<string, string[]>)[name] = flat[name] ?? [];
     }
     return out;
 }

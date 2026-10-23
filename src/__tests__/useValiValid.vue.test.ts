@@ -346,4 +346,39 @@ describe('useValiValid', () => {
         await new Promise((r) => setTimeout(r, 50));
         expect(result.isValidating.value).toBe(false);
     });
+
+    it('ruleSets restricts validation to the tagged subset — untagged checks always run', () => {
+        const rulesetSchema = vv.object({
+            code: vv.string()
+                .refine((v) => v !== 'bad-step1', 'Step1 failed', { ruleSet: 'step1' })
+                .refine((v) => v !== 'bad-step2', 'Step2 failed', { ruleSet: 'step2' }),
+        });
+        const { result } = withSetup(() => useValiValid({ schema: rulesetSchema, initial: { code: '' }, ruleSets: ['step1'] }));
+        result.handleChange('code', 'bad-step1');
+        expect(result.errors.code).toEqual(['Step1 failed']);
+        result.handleChange('code', 'bad-step2');
+        expect(result.errors.code).toBeNull(); // step2 is excluded by ruleSets — never even runs
+    });
+
+    it('a warning-severity issue shows up in warnings but NOT in errors', () => {
+        const warningSchema = vv.object({
+            code: vv.string().refine((v) => v !== 'deprecated', 'This value is deprecated', { severity: 'warning' }),
+        });
+        const { result } = withSetup(() => useValiValid({ schema: warningSchema, initial: { code: '' } }));
+        result.handleChange('code', 'deprecated');
+        expect(result.errors.code).toBeNull();
+        expect(result.warnings.code).toEqual(['This value is deprecated']);
+    });
+
+    it('a field with both a blocking error and a warning splits them correctly', () => {
+        const mixedSeveritySchema = vv.object({
+            code: vv.string()
+                .refine((v) => v !== 'bad', 'Too short')
+                .refine((v) => v !== 'bad', 'Is deprecated', { severity: 'warning' }),
+        });
+        const { result } = withSetup(() => useValiValid({ schema: mixedSeveritySchema, initial: { code: '' } }));
+        result.handleChange('code', 'bad');
+        expect(result.errors.code).toEqual(['Too short']);
+        expect(result.warnings.code).toEqual(['Is deprecated']);
+    });
 });

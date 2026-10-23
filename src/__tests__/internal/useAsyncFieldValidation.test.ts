@@ -3,9 +3,9 @@ import { useAsyncFieldValidation } from '../../internal/useAsyncFieldValidation'
 
 function makeFc(resolveWith: (field: string) => string[] | null, delayMs = 10) {
     return {
-        validateFieldAsync: vi.fn(async (field: string) => {
+        validateFieldWithWarningsAsync: vi.fn(async (field: string) => {
             await new Promise((r) => setTimeout(r, delayMs));
-            return resolveWith(field);
+            return { errors: resolveWith(field), warnings: [] };
         }),
     } as any;
 }
@@ -18,7 +18,7 @@ describe('useAsyncFieldValidation', () => {
         a.scheduleFieldAsync({ field: 'email', value: 'x', getAllData: () => ({}) }, onResolve);
         expect(a.isValidating.value).toBe(true);
         await new Promise((r) => setTimeout(r, 30));
-        expect(onResolve).toHaveBeenCalledWith(['bad']);
+        expect(onResolve).toHaveBeenCalledWith({ errors: ['bad'], warnings: [] });
         expect(a.isValidating.value).toBe(false);
     });
 
@@ -43,7 +43,7 @@ describe('useAsyncFieldValidation', () => {
         a.cancelFieldAsync('a');
         await new Promise((r) => setTimeout(r, 40));
         expect(onA).not.toHaveBeenCalled(); // cancelled
-        expect(onB).toHaveBeenCalledWith(['err']); // unaffected by cancelling 'a'
+        expect(onB).toHaveBeenCalledWith({ errors: ['err'], warnings: [] }); // unaffected by cancelling 'a'
     });
 
     it('cancelFieldAsync clears a still-pending (not yet fired) debounce timer, preventing it from ever settling', async () => {
@@ -96,7 +96,7 @@ describe('useAsyncFieldValidation', () => {
     });
 
     it('a rejecting validator does not throw out of scheduleFieldAsync and calls onResolve zero times', async () => {
-        const fc = { validateFieldAsync: vi.fn(async () => { throw new Error('boom'); }) } as any;
+        const fc = { validateFieldWithWarningsAsync: vi.fn(async () => { throw new Error('boom'); }) } as any;
         const a = useAsyncFieldValidation({ fc, parseOptions: {}, debounceMs: 0, asyncTimeout: 1000 });
         const onResolve = vi.fn();
         expect(() => a.scheduleFieldAsync({ field: 'a', value: 'x', getAllData: () => ({}) }, onResolve)).not.toThrow();

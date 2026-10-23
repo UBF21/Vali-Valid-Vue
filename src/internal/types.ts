@@ -10,6 +10,11 @@ export type Shape = Record<string, Schema<unknown, any>>;
  * one or more error messages. */
 export type FormErrors<T> = { [K in keyof T]?: string[] | null };
 
+/** Per-field warning state (non-blocking `'warning'`/`'info'`-severity issues) — always `string[]`
+ * (never `null`), empty array means none, mirroring `FormController.validateFieldWithWarnings()`'s
+ * contract. */
+export type FormWarnings<T> = { [K in keyof T]?: string[] };
+
 export interface UseValiValidOptions<S extends Shape> {
     /** The form's schema — built with `vv.object({...})`. */
     schema: ObjectSchema<S>;
@@ -29,6 +34,9 @@ export interface UseValiValidOptions<S extends Shape> {
     validateOnMount?: boolean;
     /** Timeout (ms) for async validators. Validators that exceed this are rejected. Default: 10000 */
     asyncTimeout?: number;
+    /** Restricts which `.refine()`/`.superRefine()` checks tagged with a matching `ruleSet` run
+     * during validation; untagged checks always run regardless. See `ParseOptions.ruleSets`. */
+    ruleSets?: string[];
 }
 
 /**
@@ -38,6 +46,9 @@ export interface UseValiValidOptions<S extends Shape> {
 export interface UseValiValidReturn<T extends Record<string, any>> {
     form: T;
     errors: FormErrors<T>;
+    /** Non-blocking (`'warning'`/`'info'`-severity) issues per field, kept in sync alongside
+     * `errors` from the same parse call — never mixed into `errors`. */
+    warnings: FormWarnings<T>;
     isValid: ComputedRef<boolean>;
     isValidating: Ref<boolean>;
     isSubmitted: Ref<boolean>;

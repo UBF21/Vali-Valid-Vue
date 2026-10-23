@@ -206,6 +206,45 @@ const { errors } = useValiValid({
 
 ---
 
+## ruleSets
+
+Restrict validation to a subset of `.refine()`/`.superRefine()` checks — useful for multi-step
+wizards where only the current step's checks should run. Checks without a `ruleSet` tag always
+run, regardless of `ruleSets`.
+
+```ts
+const schema = vv.object({
+  email: vv.string().required().email(),
+  otp: vv.string().refine((v) => v.length === 6, 'Enter the 6-digit code', { ruleSet: 'step2' }),
+});
+
+const { errors } = useValiValid({
+  schema, initial: { email: '', otp: '' },
+  ruleSets: ['step1'], // 'otp''s step2-tagged check is skipped entirely on this instance
+});
+```
+
+---
+
+## Warnings (non-blocking issues)
+
+A field tagged with `{ severity: 'warning' }` (or `'info'`) on `.refine()`/`.superRefine()` never
+blocks the form — its message shows up on `warnings`, not `errors`, from the same parse call:
+
+```ts
+const schema = vv.object({
+  username: vv.string().refine((v) => !v.includes('_'), 'Underscores are deprecated', { severity: 'warning' }),
+});
+
+const { errors, warnings, handleChange } = useValiValid({ schema, initial: { username: '' } });
+
+handleChange('username', 'foo_bar');
+// errors.username === null — doesn't block submission
+// warnings.username === ['Underscores are deprecated']
+```
+
+---
+
 ## Server-side errors
 
 After a form submission that returns a 422, merge server errors directly into the composable
@@ -239,6 +278,7 @@ async function onSubmit() {
 | `validateOnSubmit` | `boolean` | `false` | Suppress per-keystroke validation until first submit |
 | `debounceMs` | `number` | `0` | Debounce delay for async validators (ms) |
 | `asyncTimeout` | `number` | `10000` | Timeout for async validators (ms) |
+| `ruleSets` | `string[]` | all checks run | Restricts validation to `.refine()`/`.superRefine()` checks tagged with a matching `ruleSet`; untagged checks always run regardless |
 
 ---
 
@@ -252,6 +292,7 @@ everything else is a Vue `ref`/`computed`/`shallowRef` — access all of them di
 |---|---|---|
 | `form` | `T` | Current form values (reactive) |
 | `errors` | `FormErrors<T>` (`{ [K in keyof T]?: string[] \| null }`) | Current validation errors per field |
+| `warnings` | `FormWarnings<T>` (`{ [K in keyof T]?: string[] }`) | Non-blocking (`'warning'`/`'info'`-severity) issues per field, kept in sync alongside `errors` from the same parse — never mixed into `errors` |
 | `isValid` | `ComputedRef<boolean>` | `true` when all validated fields are null (valid) or untouched |
 | `isValidating` | `Ref<boolean>` | `true` while an async validator is running |
 | `isSubmitted` | `Ref<boolean>` | `true` after the first `validate()`/`handleSubmit()` call |
@@ -280,7 +321,7 @@ everything else is a Vue `ref`/`computed`/`shallowRef` — access all of them di
 | Peer dependency | Minimum version |
 |---|---|
 | `vue` | `3.0.0` |
-| `vali-valid` | `4.4.0` |
+| `vali-valid` | `4.7.2` |
 
 ---
 

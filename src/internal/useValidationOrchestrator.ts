@@ -1,7 +1,7 @@
 import { FormController } from 'vali-valid/form';
 import type { ObjectSchema, ParseOptions, SafeParseResult } from 'vali-valid';
-import type { FormErrors, Shape } from './types';
-import { decrementInFlight, deepClone, incrementInFlight, toFullErrors, withTimeout } from './helpers';
+import type { FormErrors, FormWarnings, Shape } from './types';
+import { decrementInFlight, deepClone, incrementInFlight, toFullErrors, toFullWarnings, withTimeout } from './helpers';
 import { useAsyncFieldValidation } from './useAsyncFieldValidation';
 
 interface UseValidationOrchestratorDeps<S extends Shape, T> {
@@ -10,7 +10,9 @@ interface UseValidationOrchestratorDeps<S extends Shape, T> {
     parseOptions: ParseOptions;
     debounceMs: number;
     asyncTimeout: number;
-    onFieldError: (field: string, error: string[] | null) => void;
+    /** Called with BOTH halves of a single parse — blocking errors and non-blocking
+     * ('warning'/'info'-severity) warnings — every time a field is (re)validated. */
+    onFieldResult: (field: string, errors: string[] | null, warnings: string[]) => void;
 }
 
 type AsyncValidation<S extends Shape> = ReturnType<typeof useAsyncFieldValidation<S>>;
@@ -26,7 +28,7 @@ interface OrchestratorCtx<S extends Shape, T> {
     parseOptions: ParseOptions;
     debounceMs: number;
     asyncTimeout: number;
-    onFieldError: (field: string, error: string[] | null) => void;
+    onFieldResult: (field: string, errors: string[] | null, warnings: string[]) => void;
     asyncValidation: AsyncValidation<S>;
 }
 
@@ -41,14 +43,19 @@ function scheduleAsyncField<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, fiel
     // edited during this field's debounce/in-flight window must not make a `.when()`-dependent
     // check validate against stale sibling data.
     const getAllData = () => ctx.getForm() as Record<string, unknown>;
-    ctx.asyncValidation.scheduleFieldAsync({ field, value, getAllData }, (error) => ctx.onFieldError(field, error), delayMs);
+    ctx.asyncValidation.scheduleFieldAsync(
+        { field, value, getAllData },
+        (result) => ctx.onFieldResult(field, result.errors, result.warnings),
+        delayMs
+    );
 }
 
 function revalidateWatchers<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, fieldKey: string): void {
     ctx.fc.watchersOf(fieldKey).forEach((wf) => {
         const value = (ctx.getForm() as Record<string, unknown>)[wf];
         if (!ctx.schemaHasAsync) {
-            ctx.onFieldError(wf, ctx.fc.validateField(wf as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions));
+            const result = ctx.fc.validateFieldWithWarnings(wf as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions);
+            ctx.onFieldResult(wf, result.errors, result.warnings);
         } else {
             scheduleAsyncField(ctx, wf, value);
         }
@@ -57,7 +64,8 @@ function revalidateWatchers<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, fiel
 
 function runFieldValidation<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, field: string, value: unknown): void {
     if (!ctx.schemaHasAsync) {
-        ctx.onFieldError(field, ctx.fc.validateField(field as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions));
+        const result = ctx.fc.validateFieldWithWarnings(field as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions);
+        ctx.onFieldResult(field, result.errors, result.warnings);
     } else {
         scheduleAsyncField(ctx, field, value);
     }
@@ -66,7 +74,7 @@ function runFieldValidation<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, fiel
 
 /** Returns the epoch this call bumped to alongside the errors, so the caller can tell whether a
  * LATER validate()/reset() call superseded this one before applying the result. */
-async function validateAll<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, fieldNames: string[]): Promise<{ errors: FormErrors<T>; epoch: number }> {
+async function validateAll<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, fieldNames: string[]): Promise<{ errors: FormErrors<T>; warnings: FormWarnings<T>; epoch: number }> {
     const { asyncValidation } = ctx;
     asyncValidation.cancelAll();
     const epoch = asyncValidation.bumpEpoch();
@@ -78,7 +86,7 @@ async function validateAll<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, field
         // solves the identical problem via getValues(ctx); this is the same fix for validateAll).
         const snapshot = deepClone(ctx.getForm()) as Record<string, unknown>;
         const result: SafeParseResult<unknown> = await ctx.fc.validateAllAsync(snapshot, ctx.parseOptions);
-        return { errors: toFullErrors<T>(ctx.fc, fieldNames, result), epoch };
+        return { errors: toFullErrors<T>(ctx.fc, fieldNames, result), warnings: toFullWarnings<T>(ctx.fc, fieldNames, result), epoch };
     } finally {
         if (asyncValidation.getEpoch() === epoch) asyncValidation.isValidating.value = false;
     }
@@ -97,35 +105,43 @@ async function validateAll<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, field
  * unrelated async operation finishing first can't prematurely flip it to `false` while this call
  * is still pending.
  */
+interface TriggerFieldResult {
+    errors: string[] | null | undefined;
+    warnings: string[] | undefined;
+}
+
 async function settleTriggerField<S extends Shape>(
     asyncValidation: AsyncValidation<S>,
-    run: () => Promise<string[] | null>,
+    run: () => Promise<{ errors: string[] | null; warnings: string[] }>,
     field: string,
     myEpoch: number,
     myFieldEpoch: number,
-): Promise<string[] | null | undefined> {
+): Promise<TriggerFieldResult> {
     incrementInFlight(asyncValidation.asyncInFlight, field);
     asyncValidation.isValidating.value = true;
     try {
-        const error = await run();
+        const result = await run();
         const stale = asyncValidation.getEpoch() !== myEpoch || (asyncValidation.fieldEpoch.get(field) ?? 0) !== myFieldEpoch;
-        return stale ? undefined : error;
+        return stale ? { errors: undefined, warnings: undefined } : { errors: result.errors, warnings: result.warnings };
     } catch {
-        return undefined;
+        return { errors: undefined, warnings: undefined };
     } finally {
         decrementInFlight(asyncValidation.asyncInFlight, field);
         asyncValidation.checkIsValidating();
     }
 }
 
-async function triggerField<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, field: string, value: unknown): Promise<string[] | null | undefined> {
+async function triggerField<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, field: string, value: unknown): Promise<TriggerFieldResult> {
     const { asyncValidation } = ctx;
     asyncValidation.cancelFieldAsync(field);
     revalidateWatchers(ctx, field);
-    if (!ctx.schemaHasAsync) return ctx.fc.validateField(field as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions);
+    if (!ctx.schemaHasAsync) {
+        const result = ctx.fc.validateFieldWithWarnings(field as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions);
+        return { errors: result.errors, warnings: result.warnings };
+    }
     const myFieldEpoch = asyncValidation.fieldEpoch.get(field) ?? 0;
     const myEpoch = asyncValidation.getEpoch();
-    const validateNow = () => ctx.fc.validateFieldAsync(field as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions);
+    const validateNow = () => ctx.fc.validateFieldWithWarningsAsync(field as keyof S, value, ctx.getForm() as Record<string, unknown>, ctx.parseOptions);
     const run = hasAsyncRules(ctx, field) ? () => withTimeout(validateNow(), ctx.asyncTimeout) : validateNow;
     return settleTriggerField(asyncValidation, run, field, myEpoch, myFieldEpoch);
 }
@@ -148,14 +164,14 @@ async function triggerField<S extends Shape, T>(ctx: OrchestratorCtx<S, T>, fiel
  * bookkeeping instead of setting it directly.
  */
 export function useValidationOrchestrator<S extends Shape, T extends Record<string, any>>(deps: UseValidationOrchestratorDeps<S, T>) {
-    const { schema, getForm, parseOptions, debounceMs, asyncTimeout, onFieldError } = deps;
+    const { schema, getForm, parseOptions, debounceMs, asyncTimeout, onFieldResult } = deps;
     const fc = new FormController(schema);
     const fieldNames = Object.keys(schema.shape);
     const asyncValidation = useAsyncFieldValidation<S>({ fc, parseOptions, debounceMs, asyncTimeout });
 
     const ctx: OrchestratorCtx<S, T> = {
         fc, fieldSchemas: schema.shape, schemaHasAsync: schema._hasAsync,
-        getForm, parseOptions, debounceMs, asyncTimeout, onFieldError, asyncValidation,
+        getForm, parseOptions, debounceMs, asyncTimeout, onFieldResult, asyncValidation,
     };
 
     return {
