@@ -173,8 +173,10 @@ const tagErrors = validateArrayItem('tags', 'a'); // ['String must be at least 2
 
 ## Documentation
 
-- Guides: [English](docs/guides/en/) · [Español](docs/guides/es/)
-- API reference: [English](docs/api/en/) · [Español](docs/api/es/)
+📖 **Live docs site:** [vali-valid-docs.netlify.app/docs/adapters/vue/guides/quickstart](https://vali-valid-docs.netlify.app/docs/adapters/vue/guides/quickstart)
+
+- Guides: [live](https://vali-valid-docs.netlify.app/docs/adapters/vue/guides/quickstart) · [English](docs/guides/en/) · [Español](docs/guides/es/)
+- API reference: [live](https://vali-valid-docs.netlify.app/docs/adapters/vue/api/use-vali-valid) · [English](docs/api/en/) · [Español](docs/api/es/)
 - [vali-valid core on npm](https://www.npmjs.com/package/vali-valid)
 - [GitHub](https://github.com/UBF21/Vali-Valid-Vue)
 

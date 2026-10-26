@@ -34,7 +34,7 @@
   ],
   "author": "Felipe Rafael Montenegro Morriberon <teabajo_ubf@hotmail.com>",
   "license": "MIT",
-  "homepage": "https://vali-valid-docs.netlify.app/vue",
+  "homepage": "https://vali-valid-docs.netlify.app/docs/adapters/vue/guides/quickstart",
   "bugs": {
     "url": "https://github.com/UBF21/Vali-Valid-Vue/issues"
   },
