@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publicar de verdad a npm (false = solo corre CI + pack --dry-run)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  # Obligatorio a nivel workflow: GitHub valida el cierre de permisos de una reusable workflow
+  # ANTES de programar ningun job -- sin esto el run entero falla con startup_failure (cero jobs),
+  # porque el job `sast` de ci.yml necesita subir resultados de CodeQL.
+  security-events: write
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  publish:
+    needs: ci
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+          registry-url: "https://registry.npmjs.org"
+      - run: npm ci
+      - run: npm run build
+
+      - name: Verificar si esta version ya esta publicada
+        id: check
+        run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          echo "name=$PKG_NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
+          if npm view "$PKG_NAME@$PKG_VERSION" version >/dev/null 2>&1; then
+            echo "La version $PKG_VERSION ya esta publicada -- no se repite el publish."
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publicar a npm
+        if: steps.check.outputs.already_published == 'false'
+        run: npm publish --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Confirmar indexacion en el registry
+        if: steps.check.outputs.already_published == 'false'
+        run: |
+          PKG_NAME="${{ steps.check.outputs.name }}"
+          PKG_VERSION="${{ steps.check.outputs.version }}"
+          for i in $(seq 1 15); do
+            if npm view "$PKG_NAME@$PKG_VERSION" version >/dev/null 2>&1; then
+              echo "Publicado e indexado: $PKG_NAME@$PKG_VERSION"
+              exit 0
+            fi
+            echo "Esperando indexacion (intento $i/15)..."
+            sleep 10
+          done
+          echo "No se confirmo la indexacion tras 150s -- puede seguir procesandose, revisar manualmente en npmjs.com."
+          exit 1

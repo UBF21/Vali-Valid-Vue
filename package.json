@@ -50,7 +50,7 @@
   "devDependencies": {
     "vue": "^3.4.0",
     "@vue/test-utils": "^2.4.0",
-    "vali-valid": "file:../Vali-Valid",
+    "vali-valid": "^4.7.4",
     "vitest": "^2.1.9",
     "@vitest/coverage-v8": "^2.1.9",
     "tsup": "^8.0.0",
