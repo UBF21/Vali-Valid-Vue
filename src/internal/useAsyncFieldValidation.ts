@@ -106,6 +106,15 @@ export function useAsyncFieldValidation<S extends Shape>({ fc, parseOptions, deb
      * field A supersedes an older in-flight call for field A without also invalidating any OTHER
      * field's unrelated in-flight work. */
     function scheduleFieldAsync(call: FieldCall, onResolve: OnResolve, delayMs: number = debounceMs): void {
+        // Bug found testing against the real published vali-valid@4.7.4 (CI, consistent across
+        // Node 20/22/24 — not a timing flake): destroy() sets `epoch = -1` as a sentinel,
+        // relying on a LATER call's snapshot to mismatch it and read as stale. But a call
+        // scheduled AFTER destroy() captures epoch=-1 in its OWN snapshot too, so the equality
+        // check in isStaleEpoch trivially passes ("not stale") and onResolve fires on a destroyed
+        // controller — exactly the "write after the component is gone" this composable's own doc
+        // says destroy() prevents. Refusing to even schedule once destroyed closes that gap at
+        // the earliest possible point, rather than patching the epoch-comparison math.
+        if (destroyed) return;
         const existing = debounceTimers.get(call.field);
         if (existing) clearTimeout(existing);
         isValidating.value = true;
